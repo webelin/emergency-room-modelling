@@ -6,6 +6,16 @@ Patients arrive, register, wait for one of two casualty wards, and depending on 
 
 ---
 
+## 🧑‍💻 Getting the Code Up and Running
+
+Installing the required packages:
+```sh
+pip install -r requirements.txt
+```
+
+
+---
+
 ## 📋 Table of Contents
 
 - [System Overview](#-system-overview)
