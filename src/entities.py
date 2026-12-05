@@ -2,6 +2,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import names
 import simpy
+import random
 
 @dataclass
 class Patient:
@@ -11,17 +12,36 @@ class Patient:
     ptype: int = 0
     waiting_time: float = 0
     total_time_spent: float = 0
-    # logs: list[str] = []
+    logs: dict[str, float] = field(default_factory=dict)
     route: list[int] = field(default_factory=list)
     registration: Registration | None = None
-    
+    casualty_ward: CasualtyWard | None = None
+    xray_room: XRayRoom | None = None
+    plaster_room: PlasterRoom | None = None
+
     def __post_init__(self):
         self.env.process(self.register())
+        self.env.process(self.get_treatment())
+        self.env.process(self.get_xray())
+        self.env.process(self.get_plaster())
     
     def register(self):
         self.arrival_time = self.env.now
         yield self.env.process(self.registration.register_patient(self))
         print(self.route, self.env.now - self.arrival_time)
+
+    def get_treatment(self):
+        yield self.env.process(self.casualty_ward.treat_patient(self, self.casualty_ward.doctors[0]))
+        print(self.logs)
+
+    def get_xray(self):
+        yield self.env.process(self.xray_room.xray_patient(self))
+        print(self.logs)
+
+    def get_plaster(self):
+        yield self.env.process(self.plaster_room.plaster_patient(self))
+        print(self.logs)
+    
     
 @dataclass 
 class Doctor:
@@ -35,7 +55,7 @@ class Registration:
     def register_patient(self, patient: Patient):
         if patient.ptype == 1:
             patient.route = [1]
-        yield self.env.timeout(10)
+        yield self.env.timeout(random.triangular(0.2, 1, 0.5))
     
 @dataclass
 class WaitingArea:
@@ -46,17 +66,24 @@ class WaitingArea:
 class CasualtyWard:
     env: simpy.Environment
     doctors: list[Doctor]
-    def treat_patient(env, patient, doc):
-        return 0
+    def treat_patient(self, patient: Patient, doc: Doctor):
+        if doc.pace == 1:
+            yield self.env.timeout(random.triangular(2.8, 6.3, 4.1))
+        elif doc.pace == 2:
+            yield self.env.timeout(random.triangular(1.5, 5, 3.2))
+        patient.logs["Casualty Ward"] = self.env.now - patient.arrival_time
+
     
 @dataclass
 class XRayRoom:
     env: simpy.Environment
-    def xray_patient(env, patient):
-        return 0
+    def xray_patient(self, patient: Patient):
+        yield self.env.timeout(random.triangular(2, 4.1, 2.8))
+        patient.logs["X-Ray Room"] = self.env.now - patient.arrival_time
     
 @dataclass
 class PlasterRoom:
     env: simpy.Environment
-    def plaster_patient(env, patient):
-        return 0
+    def plaster_patient(self, patient: Patient):
+        yield self.env.timeout(random.triangular(3, 4.7, 3.8))
+        patient.logs["Plaster Room"] = self.env.now - patient.arrival_time
