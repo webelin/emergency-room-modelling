@@ -6,6 +6,15 @@ import simpy
 import random
 
 @dataclass
+class EmergencyRoom:
+    registration: Registration
+    waiting_area: WaitingArea
+    cw1: CasualtyWard
+    cw2: CasualtyWard
+    xray_room: XRayRoom
+    plaster_room: PlasterRoom
+
+@dataclass
 class Patient:
     env: simpy.Environment
     name: str
@@ -15,33 +24,59 @@ class Patient:
     total_time_spent: float = 0
     logs: dict[str, float] = field(default_factory=dict)
     route: list[int] = field(default_factory=list)
-    registration: Registration | None = None
-    casualty_ward: CasualtyWard | None = None
-    xray_room: XRayRoom | None = None
-    plaster_room: PlasterRoom | None = None
+    emergency_room: EmergencyRoom | None = None
+    assigned_ward: CasualtyWard | None = None
+    
+    def resolve_stop(self, stop_nr):
+        route_map = {
+            0: self.register(),
+            1: self.get_treatment(),
+            2: self.get_xray(),
+            3: self.get_plaster()
+        }
+        return route_map[stop_nr]
 
     def __post_init__(self):
-        self.env.process(self.register())
-        self.env.process(self.get_treatment())
-        self.env.process(self.get_xray())
-        self.env.process(self.get_plaster())
+        self.route = [0] 
+        self.env.process(self.start())
+        
+    def print_info(self, station: str):
+        print(f"{self.name} starts {station} at {self.env.now}")
+        
+    def start(self):
+        # make patients start queueing for registration at 30min earliest
+        if self.env.now < 30:
+            yield self.env.timeout(30-self.env.now)
+           
+        yield self.env.process(self.register())  
+        for stop in self.route:
+            yield self.env.process(self.resolve_stop(stop))
+            self.route = self.route[1::]
+            print(self.route)
     
     def register(self):
+        self.print_info("register")
         self.arrival_time = self.env.now
-        yield self.env.process(self.registration.register_patient(self))
-        print(self.route, self.env.now - self.arrival_time)
+        yield self.env.process(self.emergency_room.registration.register_patient(self))
 
     def get_treatment(self):
-        yield self.env.process(self.casualty_ward.treat_patient(self, self.casualty_ward.doctors[0]))
+        self.print_info("ward")
+        assert self.assigned_ward != None
+        yield self.env.process(self.assigned_ward.treat_patient(self))
         print(self.logs)
 
     def get_xray(self):
+        self.print_info("xray")
         yield self.env.process(self.xray_room.xray_patient(self))
         print(self.logs)
 
     def get_plaster(self):
-        yield self.env.process(self.plaster_room.plaster_patient(self))
+        self.print_info("plaster")
+        yield self.env.process(self.emergency_room.plaster_room.plaster_patient(self))
         print(self.logs)
+        
+    def __str__(self):
+        return f"Patient {self.name} (Type {self.ptype}) - Arrival: {self.arrival_time}, Waiting: {self.waiting_time}, Total Time: {self.total_time_spent}, Logs: {self.logs}, Route: {self.route}, Assigned Ward: {self.assigned_ward}"
     
     
 @dataclass 
@@ -53,10 +88,24 @@ class Doctor:
 @dataclass
 class Registration:
     env: simpy.Environment
+    # 1 - cw, 2 - xray, 3 - plaster
+    route_map = {
+        1: [1, 2, 1],
+        2: [1, 3],
+        3: [1, 2, 3, 2, 1],
+        4: [1]
+    }
+    
     def register_patient(self, patient: Patient):
-        if patient.ptype == 1:
-            patient.route = [1]
+        x = random.randint(1, 10)
+        if x < 6:
+            patient.assigned_ward = patient.emergency_room.cw1
+        else: 
+            patient.assigned_ward = patient.emergency_room.cw2
+            
+        patient.route = self.route_map[patient.ptype]
         yield self.env.timeout(random.triangular(0.2, 1, 0.5))
+        print(f"{patient.name} is assigned casualty warden {1 if x<6 else 2} and route {patient.route}")
     
 @dataclass
 class WaitingArea:
@@ -91,6 +140,9 @@ class CasualtyWard:
             yield self.env.timeout(service_time)
 
         patient.logs["Casualty Ward"] = self.env.now - patient.arrival_time
+        
+    def __str__(self):
+        return f"Casualty Ward {self.name} - Doctors: {[doc.name for doc in self.doctors]}, Service Time Params: {self.service_time_params}, Open Time: {self.open_time}"
     
 @dataclass
 class XRayRoom:
