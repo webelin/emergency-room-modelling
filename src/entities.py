@@ -94,7 +94,8 @@ class Patient:
             self.route = self.route[1::]
         self.waiting_time = self.get_waiting_time()
         self.total_time_spent = self.env.now - self.arrival_time
-        print(f"{self.name} was waiting for {self.get_waiting_time()} minutes")
+        if LOG_MODE >= 1:
+            print(f"{self.name} was waiting for {self.waiting_time} minutes")
         
     
     def register(self):
