@@ -30,7 +30,6 @@ class Log:
     
     def __str__(self):
         return f"Log - Station: {self.station}, Mode: {self.mode}, Timestamp: {round(self.timestamp, 2)}"
-    
 
 @dataclass
 class Patient:
@@ -44,6 +43,7 @@ class Patient:
     route: list[int] = field(default_factory=list)
     emergency_room: EmergencyRoom | None = None
     assigned_ward: CasualtyWard | None = None
+    general_logs: list = field(default_factory=list)
     
 
     def __post_init__(self):
@@ -81,19 +81,21 @@ class Patient:
         return total_time
         
     def start(self):
-        # make patients start queueing for registration at 30min earliest
-        # patients can't register before that, DON'T implement this anywhere else
+        
         self.arrival_time = self.env.now
-        if self.env.now < 30:
-            yield self.env.timeout(30-self.env.now)
-           
+       
         yield self.env.process(self.register())  
         # executes the patients route step by step
+        # make patients start queueing for registration at 30min earliest
+        # patients can't register before that, DON'T implement this anywhere else
+        if self.env.now < 30:
+                    yield self.env.timeout(30-self.env.now)
         for stop in self.route:
             yield self.env.process(self.resolve_stop(stop))
             self.route = self.route[1::]
         self.waiting_time = self.get_waiting_time()
         self.total_time_spent = self.env.now - self.arrival_time
+        self.general_logs.append([f"{self.ptype}", self.logs, self.waiting_time, self.total_time_spent])
         if LOG_MODE >= 1:
             print(f"{self.name} was waiting for {self.waiting_time} minutes")
         
