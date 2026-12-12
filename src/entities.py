@@ -83,6 +83,7 @@ class Patient:
     def start(self):
         # make patients start queueing for registration at 30min earliest
         # patients can't register before that, DON'T implement this anywhere else
+        self.arrival_time = self.env.now
         if self.env.now < 30:
             yield self.env.timeout(30-self.env.now)
            
@@ -91,12 +92,14 @@ class Patient:
         for stop in self.route:
             yield self.env.process(self.resolve_stop(stop))
             self.route = self.route[1::]
+        self.waiting_time = self.get_waiting_time()
+        self.total_time_spent = self.env.now - self.arrival_time
         print(f"{self.name} was waiting for {self.get_waiting_time()} minutes")
         
     
     def register(self):
         self.print_info("register")
-        self.arrival_time = self.env.now
+        
         yield self.env.process(self.emergency_room.registration.register_patient(self))
 
     def get_treatment(self):
@@ -106,7 +109,7 @@ class Patient:
 
     def get_xray(self):
         self.print_info("xray")
-        yield self.env.process(self.xray_room.xray_patient(self))
+        yield self.env.process(self.emergency_room.xray_room.xray_patient(self))
 
     def get_plaster(self):
         self.print_info("plaster")
@@ -125,6 +128,7 @@ class Doctor:
 @dataclass
 class Registration:
     env: simpy.Environment
+    resource: simpy.Resource = field(init=False, repr=False)
     # 1 - cw, 2 - xray, 3 - plaster
     route_map = {
         1: [1, 2, 1],
@@ -132,19 +136,26 @@ class Registration:
         3: [1, 2, 3, 2, 1],
         4: [1]
     }
-    
+
+    def __post_init__(self) -> None:
+        self.resource = simpy.Resource(self.env, capacity=1)
+
+
     def register_patient(self, patient: Patient):
-        patient.log_event(Log("Registration", "start", self.env.now))
-        x = random.randint(1, 10)
-        if x < 6:
-            patient.assigned_ward = patient.emergency_room.cw1
-        else: 
-            patient.assigned_ward = patient.emergency_room.cw2
-            
-        patient.route = self.route_map[patient.ptype]
-        yield self.env.timeout(random.triangular(0.2, 1, 0.5))
-        patient.log_event(Log("Registration", "end", self.env.now))
-        print(f"{patient.name} is assigned casualty warden {1 if x<6 else 2} and route {patient.route}")
+        with self.resource.request() as req:
+            yield req  # <-- ERST warten bis der Schalter frei ist!
+            patient.log_event(Log("Registration", "start", self.env.now))
+
+            x = random.randint(1, 10)
+
+            if x <= 6:  # <-- 1..6 = 60% CW1, 7..10 = 40% CW2
+                patient.assigned_ward = patient.emergency_room.cw1
+            else:
+                patient.assigned_ward = patient.emergency_room.cw2
+            patient.route = self.route_map[patient.ptype]
+            yield self.env.timeout(random.triangular(0.2, 1, 0.5))
+            patient.log_event(Log("Registration", "end", self.env.now))
+            print(f"{patient.name} is assigned casualty warden {1 if x <= 6 else 2} and route {patient.route}")
     
 @dataclass
 class WaitingArea:
@@ -164,10 +175,11 @@ class CasualtyWard:
         self.resource = simpy.Resource(self.env, capacity=len(self.doctors))
 
     def treat_patient(self, patient: Patient):
-        with self.resource.request() as req:
+         with self.resource.request() as req:
+            yield req  # <-- ERST warten bis ein Arzt frei ist!
             patient.log_event(Log("Casualty Ward", "start", self.env.now))
-            yield req
-            service_time = random.triangular(*self.service_time_params)
+            low, mode, high = self.service_time_params
+            service_time = random.triangular(low, high, mode)
             yield self.env.timeout(service_time)
             patient.log_event(Log("Casualty Ward", "end", self.env.now))
         
@@ -177,15 +189,30 @@ class CasualtyWard:
 @dataclass
 class XRayRoom:
     env: simpy.Environment
+    resource: simpy.Resource = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.resource = simpy.Resource(self.env, capacity=1)
+
     def xray_patient(self, patient: Patient):
-        patient.log_event(Log("XRay", "start", self.env.now))
-        yield self.env.timeout(random.triangular(2, 4.1, 2.8))
-        patient.log_event(Log("XRay", "end", self.env.now))
+        with self.resource.request() as req:
+            yield req  # <-- ERST warten bis 1 der 2 Geräte frei ist!
+            patient.log_event(Log("XRay", "start", self.env.now))
+            yield self.env.timeout(random.triangular(2, 4.1, 2.8))
+            patient.log_event(Log("XRay", "end", self.env.now))
     
 @dataclass
 class PlasterRoom:
     env: simpy.Environment
+    resource: simpy.Resource = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.resource = simpy.Resource(self.env, capacity=1)
+
     def plaster_patient(self, patient: Patient):
-        patient.log_event(Log("Plaster", "start", self.env.now))
-        yield self.env.timeout(random.triangular(3, 4.7, 3.8))
-        patient.log_event(Log("Plaster", "end", self.env.now))
+        with self.resource.request() as req:
+            yield req  # <-- ERST warten bis das Gipszimmer frei ist!
+            patient.log_event(Log("Plaster", "start", self.env.now))
+            yield self.env.timeout(random.triangular(3, 4.7, 3.8))
+            patient.log_event(Log("Plaster", "end", self.env.now))
+            
