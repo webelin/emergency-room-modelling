@@ -194,6 +194,8 @@ python experiments/task2_queue_limit.py --limits 1 2 3 4 5 6 8 10
 python experiments/task3_priority.py --rule returning-first
 ```
 
+Running `python src/main.py` also saves patient activity and analysis plots in `results/`, including waiting-time plots by patient type, a time series of the number of patients currently in the hospital, and average service time per station.
+
 Because this is a stochastic simulation, every experiment runs **several independent replications** and reports means with **95 % confidence intervals**. Fix `--seed` to reproduce results.
 
 ---
