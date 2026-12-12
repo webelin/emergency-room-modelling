@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 import random
 import names
 import simpy
-import random
+
 
 # 0 - no additional logs
 # 1 - more details
@@ -36,7 +36,7 @@ class Log:
 class Patient:
     env: simpy.Environment
     name: str
-    arrival_time: int = 0
+    arrival_time: float = 0
     ptype: int = 0
     waiting_time: float = 0
     total_time_spent: float = 0
@@ -175,7 +175,7 @@ class CasualtyWard:
         self.resource = simpy.Resource(self.env, capacity=len(self.doctors))
 
     def treat_patient(self, patient: Patient):
-         with self.resource.request() as req:
+        with self.resource.request() as req:
             yield req  # <-- ERST warten bis ein Arzt frei ist!
             patient.log_event(Log("Casualty Ward", "start", self.env.now))
             low, mode, high = self.service_time_params
@@ -192,7 +192,7 @@ class XRayRoom:
     resource: simpy.Resource = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self.resource = simpy.Resource(self.env, capacity=1)
+        self.resource = simpy.Resource(self.env, capacity=2)
 
     def xray_patient(self, patient: Patient):
         with self.resource.request() as req:
@@ -215,4 +215,3 @@ class PlasterRoom:
             patient.log_event(Log("Plaster", "start", self.env.now))
             yield self.env.timeout(random.triangular(3, 4.7, 3.8))
             patient.log_event(Log("Plaster", "end", self.env.now))
-            
