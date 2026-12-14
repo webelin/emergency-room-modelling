@@ -8,7 +8,7 @@ import simpy
 # 0 - no additional logs
 # 1 - more details
 # 2 - movement of every patient
-LOG_MODE = 2
+LOG_MODE = 0
 
 @dataclass
 class EmergencyRoom:
