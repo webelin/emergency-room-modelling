@@ -47,6 +47,7 @@ def run_simulation(n_patients: int, arrival_rate: float):
     patients = []
     env.process(patient_generator(env, er, n_patients, arrival_rate, patients, logs=logs))
     env.run()
-
+    print(f"Simulation finished at time {round((env.now + 7*60+30)//60)}:{round((env.now + 7*60+30)%60)}, processed {len(patients)} patients.")
+    
     return patients, logs
 

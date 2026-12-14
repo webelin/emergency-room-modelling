@@ -52,7 +52,7 @@ class Patient:
         
     def log_event(self, log: Log):
         self.logs.append(log)
-        if LOG_MODE == 2:
+        if LOG_MODE >= 1:
             print(log)
     
     def resolve_stop(self, stop_nr):
@@ -65,7 +65,8 @@ class Patient:
         return route_map[stop_nr]
         
     def print_info(self, station: str):
-        print(f"{self.name} starts {station} at {self.env.now}")
+        if LOG_MODE >= 1:
+            print(f"{self.name} starts {station} at {self.env.now}")
     
     # logs always consist of start and end pairs
     # defining the both start and end of a session, e.g. casualty ward
@@ -101,21 +102,16 @@ class Patient:
         
     
     def register(self):
-        self.print_info("register")
-        
         yield self.env.process(self.emergency_room.registration.register_patient(self))
 
     def get_treatment(self):
-        self.print_info("ward")
         assert self.assigned_ward != None
         yield self.env.process(self.assigned_ward.treat_patient(self))
 
     def get_xray(self):
-        self.print_info("xray")
         yield self.env.process(self.emergency_room.xray_room.xray_patient(self))
 
     def get_plaster(self):
-        self.print_info("plaster")
         yield self.env.process(self.emergency_room.plaster_room.plaster_patient(self))
         
     def __str__(self):
@@ -158,7 +154,8 @@ class Registration:
             patient.route = self.route_map[patient.ptype]
             yield self.env.timeout(random.triangular(0.2, 1, 0.5))
             patient.log_event(Log("Registration", "end", self.env.now))
-            print(f"{patient.name} is assigned casualty warden {1 if x <= 6 else 2} and route {patient.route}")
+            if LOG_MODE >= 1:
+                print(f"{patient.name} is assigned casualty warden {1 if x <= 6 else 2} and route {patient.route}")
     
 @dataclass
 class WaitingArea:
