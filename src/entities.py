@@ -44,7 +44,6 @@ class Patient:
     emergency_room: EmergencyRoom | None = None
     assigned_ward: CasualtyWard | None = None
     general_logs: list = field(default_factory=list)
-    
 
     def __post_init__(self):
         self.route = [0] 
@@ -74,26 +73,29 @@ class Patient:
     # from the total time spent in the er
     def get_waiting_time(self):
         total_time = self.env.now - self.arrival_time
-        i = 0
-        while i < len(self.logs):
-            total_time -= (self.logs[i+1].timestamp - self.logs[i].timestamp)
-            i+=2
-            
+        start_logs = list(filter(lambda x: x.mode == 'start', self.logs))
+        end_logs = list(filter(lambda x: x.mode == 'end', self.logs))
+        for starting_log in start_logs:
+            end = list(filter(lambda x: x.station == starting_log.station, end_logs))[0]
+            total_time -= (end.timestamp - starting_log.timestamp)
+            end_logs.remove(end)
+                
         return total_time
         
     def start(self):
-        
         self.arrival_time = self.env.now
-       
         yield self.env.process(self.register())  
+        
         # executes the patients route step by step
         # make patients start queueing for registration at 30min earliest
         # patients can't register before that, DON'T implement this anywhere else
         if self.env.now < 30:
-                    yield self.env.timeout(30-self.env.now)
+            yield self.env.timeout(30-self.env.now)
+            
         for stop in self.route:
             yield self.env.process(self.resolve_stop(stop))
             self.route = self.route[1::]
+            
         self.waiting_time = self.get_waiting_time()
         self.total_time_spent = self.env.now - self.arrival_time
         self.general_logs.append([f"{self.ptype}", self.logs, self.waiting_time, self.total_time_spent])
