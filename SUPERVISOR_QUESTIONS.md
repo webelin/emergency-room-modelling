@@ -28,3 +28,12 @@ Sammlung aller unklaren Punkte aus `ModSimProjectSpecification_EmergencyRoom.pdf
 
 ---
 
+## 3. Umfang des Reports
+
+**Unklarheit:**
+- Gibt es eine festgelegte Seitenanzahl oder einen Seitenrahmen für den Bericht?
+- Falls ja, welche Länge ist vorgesehen (zum Beispiel **X–Y Seiten**)?
+- Müssen Titelblatt, Inhaltsverzeichnis, Abbildungsverzeichnis, Literaturverzeichnis und Anhänge bei der Seitenanzahl mitgezählt werden?
+
+---
+
