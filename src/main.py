@@ -19,7 +19,7 @@ def patient_generator(env:simpy.Environment, er: EmergencyRoom, n_patients: int,
 
         yield env.timeout(random.expovariate(arrival_rate))
 
-def run_simulation(n_patients: int, arrival_rate: float):
+def run_simulation(n_patients: int, arrival_rate: float, silent: bool = True):
     random.seed(42)
     env = simpy.Environment()
 
@@ -47,7 +47,8 @@ def run_simulation(n_patients: int, arrival_rate: float):
     patients = []
     env.process(patient_generator(env, er, n_patients, arrival_rate, patients, logs=logs))
     env.run()
-    print(f"Simulation finished at time {round((env.now + 7*60+30)//60)}:{round((env.now + 7*60+30)%60)}, processed {len(patients)} patients.")
+    if not silent:
+        print(f"Simulation finished at time {round((env.now + 7*60+30)//60)}:{round((env.now + 7*60+30)%60)}, processed {len(patients)} patients.")
     
-    return patients, logs
+    return logs
 
