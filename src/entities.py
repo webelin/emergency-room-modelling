@@ -106,9 +106,23 @@ class Patient:
     def register(self):
         yield self.env.process(self.emergency_room.registration.register_patient(self))
 
+    # Send the patient to their assigned casualty ward.
+    # For Task 2: if the patient is assigned to CW2 and CW2's queue has reached its limit,
+    # redirect this visit to CW1 without permanently overwriting assigned_ward.
     def get_treatment(self):
         assert self.assigned_ward != None
-        yield self.env.process(self.assigned_ward.treat_patient(self))
+        assert self.emergency_room != None
+        target_ward = self.assigned_ward
+
+        # Task 2: Wenn CW2-Warteschlange voll ist, Patient zu CW1 umleiten
+        if target_ward == self.emergency_room.cw2 and target_ward.is_queue_full():
+            target_ward.redirected_count += 1
+            target_ward = self.emergency_room.cw1
+            if LOG_MODE >= 1:
+                print(f"{self.name} redirected from CW2 to CW1 at {self.env.now}")
+
+        yield self.env.process(target_ward.treat_patient(self))
+
 
     def get_xray(self):
         yield self.env.process(self.emergency_room.xray_room.xray_patient(self))
@@ -164,6 +178,9 @@ class WaitingArea:
     env: simpy.Environment   
 
 
+# Models a casualty ward (CW1 or CW2) with parallel doctors, an optional queue limit (Task 2),
+# and counters for treated visits, redirected arrivals, and peak queue length.
+
 @dataclass
 class CasualtyWard:
     env: simpy.Environment
@@ -171,22 +188,40 @@ class CasualtyWard:
     doctors: list[Doctor]
     service_time_params: tuple[float, float, float] = (1.5, 3.2, 5.0)  # (min, mode, max)
     open_time: float = 30.0  # doctors start at 08:00 (30 min after 07:30)
+    queue_limit: int | None = None  # None = unbegrenzte Warteschlange (Baseline)
     resource: simpy.Resource = field(init=False, repr=False)
+    patients_treated: int = field(default=0, init=False)
+    redirected_count: int = field(default=0, init=False) #how many patients were redirected from CW2 to CW1
+    max_queue_length: int = field(default=0, init=False)
 
     def __post_init__(self) -> None:
         self.resource = simpy.Resource(self.env, capacity=len(self.doctors))
 
+
+    #geändert für aufgabe 2: 
+    # Return True if all doctors are currently busy and the waiting queue has reached queue_limit.
+    # Checking resource.count >= capacity ensures limit=0 still uses free doctors before redirecting.
+    def is_queue_full(self) -> bool:
+        if self.queue_limit is None:
+            return False
+        return self.resource.count >= self.resource.capacity and len(self.resource.queue) >= self.queue_limit
+    
+    # Request a free doctor, record peak queue length before waiting, sample triangular service time,
+    # and log exact start/end timestamps so queueing time is excluded from treatment duration.
     def treat_patient(self, patient: Patient):
         with self.resource.request() as req:
+            if len(self.resource.queue) > self.max_queue_length:
+                self.max_queue_length = len(self.resource.queue)
             yield req  # <-- ERST warten bis ein Arzt frei ist!
+            self.patients_treated += 1
             patient.log_event(Log("Casualty Ward", "start", self.env.now))
             low, mode, high = self.service_time_params
             service_time = random.triangular(low, high, mode)
             yield self.env.timeout(service_time)
             patient.log_event(Log("Casualty Ward", "end", self.env.now))
-        
+
     def __str__(self):
-        return f"Casualty Ward {self.name} - Doctors: {[doc.name for doc in self.doctors]}, Service Time Params: {self.service_time_params}, Open Time: {self.open_time}"
+        return f"Casualty Ward {self.name} - Doctors: {[doc.name for doc in self.doctors]}, Service Time Params: {self.service_time_params}, Open Time: {self.open_time}, Queue Limit: {self.queue_limit}"
     
 @dataclass
 class XRayRoom:
