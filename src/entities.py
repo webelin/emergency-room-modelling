@@ -1,61 +1,187 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
+import random
 import names
 import simpy
-import random
+
+
+# 0 - no additional logs
+# 1 - more details
+# 2 - movement of every patient
+LOG_MODE = 0
+
+@dataclass
+class EmergencyRoom:
+    registration: Registration
+    waiting_area: WaitingArea
+    cw1: CasualtyWard
+    cw2: CasualtyWard
+    xray_room: XRayRoom
+    plaster_room: PlasterRoom
+    
+# the class log is used to unify the logs stored in the patient, which keep track of the patients stop:
+# example log: {station: "casualty ward", mode: "start", timestamp: 34.92}
+@dataclass
+class Log:
+    station: str
+    # mode start or end
+    mode: str
+    timestamp: float
+    
+    def __str__(self):
+        return f"Log - Station: {self.station}, Mode: {self.mode}, Timestamp: {round(self.timestamp, 2)}"
 
 @dataclass
 class Patient:
     env: simpy.Environment
     name: str
-    arrival_time: int = 0
+    arrival_time: float = 0
     ptype: int = 0
     waiting_time: float = 0
     total_time_spent: float = 0
-    logs: dict[str, float] = field(default_factory=dict)
+    logs: list[Log] = field(default_factory=list)
     route: list[int] = field(default_factory=list)
-    registration: Registration | None = None
-    casualty_ward: CasualtyWard | None = None
-    xray_room: XRayRoom | None = None
-    plaster_room: PlasterRoom | None = None
+    emergency_room: EmergencyRoom | None = None
+    assigned_ward: CasualtyWard | None = None
+    general_logs: list = field(default_factory=list)
 
     def __post_init__(self):
-        self.env.process(self.register())
-        self.env.process(self.get_treatment())
-        self.env.process(self.get_xray())
-        self.env.process(self.get_plaster())
+        self.route = [0] 
+        self.env.process(self.start())
+        
+    def log_event(self, log: Log):
+        self.logs.append(log)
+        if LOG_MODE >= 1:
+            print(log)
+    
+    def resolve_stop(self, stop_nr):
+        route_map = {
+            0: self.register(),
+            1: self.get_treatment(),
+            2: self.get_xray(),
+            3: self.get_plaster()
+        }
+        return route_map[stop_nr]
+        
+    def print_info(self, station: str):
+        if LOG_MODE >= 1:
+            print(f"{self.name} starts {station} at {self.env.now}")
+    
+    # logs always consist of start and end pairs
+    # defining the both start and end of a session, e.g. casualty ward
+    # to calculate the waiting time, we subtract the time spent in treatment rooms
+    # from the total time spent in the er
+    def get_waiting_time(self):
+        total_time = self.env.now - self.arrival_time
+        start_logs = list(filter(lambda x: x.mode == 'start', self.logs))
+        end_logs = list(filter(lambda x: x.mode == 'end', self.logs))
+        for starting_log in start_logs:
+            end = list(filter(lambda x: x.station == starting_log.station, end_logs))[0]
+            total_time -= (end.timestamp - starting_log.timestamp)
+            end_logs.remove(end)
+                
+        return total_time
+
+    def get_current_waiting_time(self):
+        """Return waiting time accumulated so far, excluding completed treatments."""
+        elapsed_time = self.env.now - self.arrival_time
+        open_treatments = {}
+        completed_treatment_time = 0.0
+        for log in self.logs:
+            if log.mode == "start":
+                open_treatments.setdefault(log.station, []).append(log)
+            elif log.mode == "end" and open_treatments.get(log.station):
+                start = open_treatments[log.station].pop(0)
+                completed_treatment_time += log.timestamp - start.timestamp
+        return max(0.0, elapsed_time - completed_treatment_time)
+        
+    def start(self):
+        self.arrival_time = self.env.now
+        yield self.env.process(self.register())  
+        
+        # executes the patients route step by step
+        # make patients start queueing for registration at 30min earliest
+        # patients can't register before that, DON'T implement this anywhere else
+        if self.env.now < 30:
+            yield self.env.timeout(30-self.env.now)
+            
+        for stop in self.route:
+            yield self.env.process(self.resolve_stop(stop))
+            self.route = self.route[1::]
+            
+        self.waiting_time = self.get_waiting_time()
+        self.total_time_spent = self.env.now - self.arrival_time
+        self.general_logs.append([f"{self.ptype}", self.logs, self.waiting_time, self.total_time_spent])
+        if LOG_MODE >= 1:
+            print(f"{self.name} was waiting for {self.waiting_time} minutes")
+        
     
     def register(self):
-        self.arrival_time = self.env.now
-        yield self.env.process(self.registration.register_patient(self))
-        print(self.route, self.env.now - self.arrival_time)
+        yield self.env.process(self.emergency_room.registration.register_patient(self))
 
     def get_treatment(self):
-        yield self.env.process(self.casualty_ward.treat_patient(self, self.casualty_ward.doctors[0]))
-        print(self.logs)
+        assert self.assigned_ward != None
+        yield self.env.process(self.assigned_ward.treat_patient(self))
 
     def get_xray(self):
-        yield self.env.process(self.xray_room.xray_patient(self))
-        print(self.logs)
+        yield self.env.process(self.emergency_room.xray_room.xray_patient(self))
 
     def get_plaster(self):
-        yield self.env.process(self.plaster_room.plaster_patient(self))
-        print(self.logs)
+        yield self.env.process(self.emergency_room.plaster_room.plaster_patient(self))
+        
+    def __str__(self):
+        return f"Patient {self.name} (Type {self.ptype}) - Arrival: {self.arrival_time}, Waiting: {self.waiting_time}, Total Time: {self.total_time_spent}, Route: {self.route}, Assigned Ward: {self.assigned_ward}"
     
     
 @dataclass 
 class Doctor:
     env: simpy.Environment
     name: str
-    pace: float
+    pace: float = 1.0
+
+
+@dataclass
+class WaitingTimeAI:
+    """Prioritize the patient with the most accumulated waiting time."""
+
+    def priority(self, patient: Patient) -> float:
+        # PriorityResource treats smaller values as higher priority.
+        return -patient.get_current_waiting_time()
     
 @dataclass
 class Registration:
     env: simpy.Environment
+    priority_policy: WaitingTimeAI | None = None
+    resource: simpy.PriorityResource = field(init=False, repr=False)
+    # 1 - cw, 2 - xray, 3 - plaster
+    route_map = {
+        1: [1, 2, 1],
+        2: [1, 3],
+        3: [1, 2, 3, 2, 1],
+        4: [1]
+    }
+
+    def __post_init__(self) -> None:
+        self.resource = simpy.PriorityResource(self.env, capacity=1)
+
+
     def register_patient(self, patient: Patient):
-        if patient.ptype == 1:
-            patient.route = [1]
-        yield self.env.timeout(random.triangular(0.2, 1, 0.5))
+        priority = self.priority_policy.priority(patient) if self.priority_policy else 0
+        with self.resource.request(priority=priority) as req:
+            yield req  # <-- ERST warten bis der Schalter frei ist!
+            patient.log_event(Log("Registration", "start", self.env.now))
+
+            x = random.randint(1, 10)
+
+            if x <= 6:  # <-- 1..6 = 60% CW1, 7..10 = 40% CW2
+                patient.assigned_ward = patient.emergency_room.cw1
+            else:
+                patient.assigned_ward = patient.emergency_room.cw2
+            patient.route = self.route_map[patient.ptype]
+            yield self.env.timeout(random.triangular(0.2, 1, 0.5))
+            patient.log_event(Log("Registration", "end", self.env.now))
+            if LOG_MODE >= 1:
+                print(f"{patient.name} is assigned casualty warden {1 if x <= 6 else 2} and route {patient.route}")
     
 @dataclass
 class WaitingArea:
@@ -65,25 +191,59 @@ class WaitingArea:
 @dataclass
 class CasualtyWard:
     env: simpy.Environment
+    name: str
     doctors: list[Doctor]
-    def treat_patient(self, patient: Patient, doc: Doctor):
-        if doc.pace == 1:
-            yield self.env.timeout(random.triangular(2.8, 6.3, 4.1))
-        elif doc.pace == 2:
-            yield self.env.timeout(random.triangular(1.5, 5, 3.2))
-        patient.logs["Casualty Ward"] = self.env.now - patient.arrival_time
+    service_time_params: tuple[float, float, float] = (1.5, 3.2, 5.0)  # (min, mode, max)
+    open_time: float = 30.0  # doctors start at 08:00 (30 min after 07:30)
+    priority_policy: WaitingTimeAI | None = None
+    resource: simpy.PriorityResource = field(init=False, repr=False)
 
+    def __post_init__(self) -> None:
+        self.resource = simpy.PriorityResource(self.env, capacity=len(self.doctors))
+
+    def treat_patient(self, patient: Patient):
+        priority = self.priority_policy.priority(patient) if self.priority_policy else 0
+        with self.resource.request(priority=priority) as req:
+            yield req  # <-- ERST warten bis ein Arzt frei ist!
+            patient.log_event(Log("Casualty Ward", "start", self.env.now))
+            low, mode, high = self.service_time_params
+            service_time = random.triangular(low, high, mode)
+            yield self.env.timeout(service_time)
+            patient.log_event(Log("Casualty Ward", "end", self.env.now))
+        
+    def __str__(self):
+        return f"Casualty Ward {self.name} - Doctors: {[doc.name for doc in self.doctors]}, Service Time Params: {self.service_time_params}, Open Time: {self.open_time}"
     
 @dataclass
 class XRayRoom:
     env: simpy.Environment
+    priority_policy: WaitingTimeAI | None = None
+    resource: simpy.PriorityResource = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.resource = simpy.PriorityResource(self.env, capacity=2)
+
     def xray_patient(self, patient: Patient):
-        yield self.env.timeout(random.triangular(2, 4.1, 2.8))
-        patient.logs["X-Ray Room"] = self.env.now - patient.arrival_time
+        priority = self.priority_policy.priority(patient) if self.priority_policy else 0
+        with self.resource.request(priority=priority) as req:
+            yield req  # <-- ERST warten bis 1 der 2 Geräte frei ist!
+            patient.log_event(Log("XRay", "start", self.env.now))
+            yield self.env.timeout(random.triangular(2, 4.1, 2.8))
+            patient.log_event(Log("XRay", "end", self.env.now))
     
 @dataclass
 class PlasterRoom:
     env: simpy.Environment
+    priority_policy: WaitingTimeAI | None = None
+    resource: simpy.PriorityResource = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.resource = simpy.PriorityResource(self.env, capacity=1)
+
     def plaster_patient(self, patient: Patient):
-        yield self.env.timeout(random.triangular(3, 4.7, 3.8))
-        patient.logs["Plaster Room"] = self.env.now - patient.arrival_time
+        priority = self.priority_policy.priority(patient) if self.priority_policy else 0
+        with self.resource.request(priority=priority) as req:
+            yield req  # <-- ERST warten bis das Gipszimmer frei ist!
+            patient.log_event(Log("Plaster", "start", self.env.now))
+            yield self.env.timeout(random.triangular(3, 4.7, 3.8))
+            patient.log_event(Log("Plaster", "end", self.env.now))
