@@ -19,8 +19,10 @@ def patient_generator(env:simpy.Environment, er: EmergencyRoom, n_patients: int,
 
         yield env.timeout(random.expovariate(arrival_rate))
 
-def run_simulation(n_patients: int, arrival_rate: float, silent: bool = True):
-    random.seed(42)
+def run_simulation(n_patients: int, arrival_rate: float, silent: bool = True, seed=None):
+    if seed is not None:
+        random.seed(seed)
+        numpy.random.seed(seed)
     env = simpy.Environment()
 
     reg = Registration(env)
