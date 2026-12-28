@@ -1,11 +1,29 @@
 import random
 import simpy
 import numpy
-from entities import *
-n_patients = 250
-arrival_rate = 0.3
 
-def patient_generator(env:simpy.Environment, er: EmergencyRoom, n_patients: int, arrival_rate : float, patients: list[Patient], use_random_names: bool = False, logs: list = []):
+from entities import (
+    CasualtyWard,
+    Doctor,
+    EmergencyRoom,
+    Patient,
+    PlasterRoom,
+    Registration,
+    WaitingArea,
+    XRayRoom,
+)
+
+
+def patient_generator(
+    env: simpy.Environment,
+    er: EmergencyRoom,
+    n_patients: int,
+    arrival_rate: float,
+    patients: list[Patient],
+    use_random_names: bool = False,
+    logs: list = [],
+):
+    """Create n_patients one after another with exponentially distributed interarrival times."""
     for i in range(n_patients):
         patient = Patient(
             env,
@@ -19,6 +37,35 @@ def patient_generator(env:simpy.Environment, er: EmergencyRoom, n_patients: int,
 
         yield env.timeout(random.expovariate(arrival_rate))
 
+
+def create_ward(
+    env: simpy.Environment,
+    name: str,
+    service_time_params: tuple[float, float, float],
+    queue_limit: int | None = None,
+) -> CasualtyWard:
+    """Create a casualty ward with two doctors."""
+    return CasualtyWard(
+        env,
+        name=name,
+        doctors=[Doctor(env, f"{name}-Doc-{i}") for i in (1, 2)],
+        service_time_params=service_time_params,
+        queue_limit=queue_limit,
+    )
+
+
+def create_emergency_room(env: simpy.Environment, cw2_queue_limit: int | None = None) -> EmergencyRoom:
+    """Create all stations. Only CW2 receives the optional queue limit for Task 2."""
+    return EmergencyRoom(
+        registration=Registration(env),
+        waiting_area=WaitingArea(env),
+        cw1=create_ward(env, "CW1", (1.5, 3.2, 5.0)),
+        cw2=create_ward(env, "CW2", (2.8, 4.1, 6.3), queue_limit=cw2_queue_limit),
+        xray_room=XRayRoom(env),
+        plaster_room=PlasterRoom(env),
+    )
+
+
 def run_simulation(
     n_patients: int,
     arrival_rate: float,
@@ -31,31 +78,10 @@ def run_simulation(
         random.seed(seed)
         numpy.random.seed(seed)
     env = simpy.Environment()
+    er = create_emergency_room(env, cw2_queue_limit)
 
-#only CW2 receives the optional queue limit for Task 2.
-    reg = Registration(env)
-    waiting_area = WaitingArea(env)
-    xray = XRayRoom(env)
-    plaster_room = PlasterRoom(env)
-    cw1 = CasualtyWard(
-        env,
-        name="CW1",
-        doctors=[Doctor(env, "CW1-Doc-1"), Doctor(env, "CW1-Doc-2")],
-        service_time_params=(1.5, 3.2, 5.0),
-    )
-    cw2 = CasualtyWard(
-        env,
-        name="CW2",
-        doctors=[Doctor(env, "CW2-Doc-1"), Doctor(env, "CW2-Doc-2")],
-        service_time_params=(2.8, 4.1, 6.3),
-        queue_limit=cw2_queue_limit,
-    )
-
-    logs = []
     # Start the arrival process and run until all generated patients have left the system.
-
-    er = EmergencyRoom(reg, waiting_area, cw1, cw2, xray, plaster_room)
-
+    logs = []
     patients = []
     env.process(patient_generator(env, er, n_patients, arrival_rate, patients, logs=logs))
     env.run()
@@ -64,15 +90,14 @@ def run_simulation(
         print(f"Simulation finished at time {round((env.now + 7*60+30)//60)}:{round((env.now + 7*60+30)%60)}, processed {len(patients)} patients.")
         print(sorted([waiting_time for _, _, waiting_time, _ in logs]))
 
-
     # Optionally return redirection counts, visit counts, and peak queue lengths for Task 2 analysis.
     if return_stats:
         stats = {
-            "redirected_to_cw1": cw2.redirected_count,
-            "cw1_patients": cw1.patients_treated,
-            "cw2_patients": cw2.patients_treated,
-            "cw1_max_queue": cw1.max_queue_length,
-            "cw2_max_queue": cw2.max_queue_length,
+            "redirected_to_cw1": er.cw2.redirected_count,
+            "cw1_patients": er.cw1.patients_treated,
+            "cw2_patients": er.cw2.patients_treated,
+            "cw1_max_queue": er.cw1.max_queue_length,
+            "cw2_max_queue": er.cw2.max_queue_length,
         }
         return logs, stats
 

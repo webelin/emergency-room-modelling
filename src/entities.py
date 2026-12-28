@@ -31,6 +31,21 @@ class Log:
     def __str__(self):
         return f"Log - Station: {self.station}, Mode: {self.mode}, Timestamp: {round(self.timestamp, 2)}"
 
+
+def service_intervals(logs: list[Log]):
+    """Yield (station, start time, end time) for every service in a patient's logs.
+
+    A patient is only ever at one station at a time, so logs alternate start, end, start, end, ...
+    """
+    for start_log, end_log in zip(logs[::2], logs[1::2]):
+        yield start_log.station, start_log.timestamp, end_log.timestamp
+
+
+def sample_service_time(low: float, mode: float, high: float) -> float:
+    """Draw a triangular service time. Note: random.triangular expects (low, high, mode)."""
+    return random.triangular(low, high, mode)
+
+
 @dataclass
 class Patient:
     env: simpy.Environment
@@ -56,12 +71,18 @@ class Patient:
     
     def resolve_stop(self, stop_nr):
         route_map = {
-            0: self.register(),
-            1: self.get_treatment(),
-            2: self.get_xray(),
-            3: self.get_plaster()
+            0: self.register,
+            1: self.get_treatment,
+            2: self.get_xray,
+            3: self.get_plaster,
         }
-        return route_map[stop_nr]
+        return route_map[stop_nr]()
+
+    def receive_service(self, station: str, service_time: float):
+        """Spend service_time at a station and log its start and end."""
+        self.log_event(Log(station, "start", self.env.now))
+        yield self.env.timeout(service_time)
+        self.log_event(Log(station, "end", self.env.now))
         
     def print_info(self, station: str):
         if LOG_MODE >= 1:
@@ -73,13 +94,9 @@ class Patient:
     # from the total time spent in the er
     def get_waiting_time(self):
         total_time = self.env.now - self.arrival_time
-        start_logs = list(filter(lambda x: x.mode == 'start', self.logs))
-        end_logs = list(filter(lambda x: x.mode == 'end', self.logs))
-        for starting_log in start_logs:
-            end = list(filter(lambda x: x.station == starting_log.station, end_logs))[0]
-            total_time -= (end.timestamp - starting_log.timestamp)
-            end_logs.remove(end)
-                
+        for _, start, end in service_intervals(self.logs):
+            total_time -= (end - start)
+
         return total_time
         
     def start(self):
@@ -159,19 +176,15 @@ class Registration:
     def register_patient(self, patient: Patient):
         with self.resource.request() as req:
             yield req  # <-- ERST warten bis der Schalter frei ist!
-            patient.log_event(Log("Registration", "start", self.env.now))
 
-            x = random.randint(1, 10)
-
-            if x <= 6:  # <-- 1..6 = 60% CW1, 7..10 = 40% CW2
-                patient.assigned_ward = patient.emergency_room.cw1
-            else:
-                patient.assigned_ward = patient.emergency_room.cw2
+            assigned_to_cw1 = random.randint(1, 10) <= 6  # <-- 1..6 = 60% CW1, 7..10 = 40% CW2
+            er = patient.emergency_room
+            patient.assigned_ward = er.cw1 if assigned_to_cw1 else er.cw2
             patient.route = self.route_map[patient.ptype]
-            yield self.env.timeout(random.triangular(0.2, 1, 0.5))
-            patient.log_event(Log("Registration", "end", self.env.now))
+
+            yield from patient.receive_service("Registration", sample_service_time(0.2, 0.5, 1))
             if LOG_MODE >= 1:
-                print(f"{patient.name} is assigned casualty warden {1 if x <= 6 else 2} and route {patient.route}")
+                print(f"{patient.name} is assigned casualty warden {1 if assigned_to_cw1 else 2} and route {patient.route}")
     
 @dataclass
 class WaitingArea:
@@ -209,15 +222,10 @@ class CasualtyWard:
     # and log exact start/end timestamps so queueing time is excluded from treatment duration.
     def treat_patient(self, patient: Patient):
         with self.resource.request() as req:
-            if len(self.resource.queue) > self.max_queue_length:
-                self.max_queue_length = len(self.resource.queue)
+            self.max_queue_length = max(self.max_queue_length, len(self.resource.queue))
             yield req  # <-- ERST warten bis ein Arzt frei ist!
             self.patients_treated += 1
-            patient.log_event(Log("Casualty Ward", "start", self.env.now))
-            low, mode, high = self.service_time_params
-            service_time = random.triangular(low, high, mode)
-            yield self.env.timeout(service_time)
-            patient.log_event(Log("Casualty Ward", "end", self.env.now))
+            yield from patient.receive_service("Casualty Ward", sample_service_time(*self.service_time_params))
 
     def __str__(self):
         return f"Casualty Ward {self.name} - Doctors: {[doc.name for doc in self.doctors]}, Service Time Params: {self.service_time_params}, Queue Limit: {self.queue_limit}"
@@ -233,9 +241,7 @@ class XRayRoom:
     def xray_patient(self, patient: Patient):
         with self.resource.request() as req:
             yield req  # <-- ERST warten bis 1 der 2 Geräte frei ist!
-            patient.log_event(Log("XRay", "start", self.env.now))
-            yield self.env.timeout(random.triangular(2, 4.1, 2.8))
-            patient.log_event(Log("XRay", "end", self.env.now))
+            yield from patient.receive_service("XRay", sample_service_time(2, 2.8, 4.1))
     
 @dataclass
 class PlasterRoom:
@@ -248,6 +254,4 @@ class PlasterRoom:
     def plaster_patient(self, patient: Patient):
         with self.resource.request() as req:
             yield req  # <-- ERST warten bis das Gipszimmer frei ist!
-            patient.log_event(Log("Plaster", "start", self.env.now))
-            yield self.env.timeout(random.triangular(3, 4.7, 3.8))
-            patient.log_event(Log("Plaster", "end", self.env.now))
+            yield from patient.receive_service("Plaster", sample_service_time(3, 3.8, 4.7))
