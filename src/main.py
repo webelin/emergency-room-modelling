@@ -24,7 +24,7 @@ def run_simulation(
     arrival_rate: float,
     silent: bool = True,
     cw2_queue_limit: int | None = None,
-    seed: int | None = 42,
+    seed: int | None = None,
     return_stats: bool = False,
 ):
     if seed is not None:
