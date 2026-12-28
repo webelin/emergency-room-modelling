@@ -198,6 +198,8 @@ class Station:
         simpy calculates the priority only once, when the request is made. Priorities can change
         while patients are waiting, so they have to be updated before the next patient is chosen.
         """
+        if not self.priority_rule.update_while_waiting:
+            return
         for request in self.resource.queue:
             request.priority = self.queue_priority(request.patient)
             request.key = (request.priority, request.time, not request.preempt)

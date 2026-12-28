@@ -12,6 +12,8 @@ if TYPE_CHECKING:
 
 class PriorityRule:
     """Base rule: every patient has the same priority, so it is first come, first served."""
+    # True: priorities are updated while patients wait. False: they are fixed when joining a queue
+    update_while_waiting = True
 
     def priority(self, patient: Patient) -> float:
         """Return the patient's current priority. Higher = served earlier."""
@@ -33,3 +35,13 @@ class TreatedAndAgingFirst(PriorityRule):
         if self.aging_time is not None:
             priority += int(patient.get_waiting_time() // self.aging_time)
         return priority
+
+
+@dataclass
+class LongestWaitFirst(PriorityRule):
+    """Prefer the patient who has waited the longest in total, over all stations (by Jakob)."""
+    # Jakob's version only counts the waiting time up to the moment the patient joins the queue
+    update_while_waiting: bool = True
+
+    def priority(self, patient: Patient) -> float:
+        return patient.get_waiting_time()
