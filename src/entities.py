@@ -29,6 +29,8 @@ class Log:
     # mode start or end
     mode: str
     timestamp: float
+    # only set for casualty wards: "CW1" or "CW2"
+    ward: str | None = None
     
     def __str__(self):
         return f"Log - Station: {self.station}, Mode: {self.mode}, Timestamp: {round(self.timestamp, 2)}"
@@ -80,11 +82,11 @@ class Patient:
         }
         return route_map[stop_nr]()
 
-    def receive_service(self, station: str, service_time: float):
+    def receive_service(self, station: str, service_time: float, ward: str | None = None):
         """Spend service_time at a station and log its start and end."""
-        self.log_event(Log(station, "start", self.env.now))
+        self.log_event(Log(station, "start", self.env.now, ward))
         yield self.env.timeout(service_time)
-        self.log_event(Log(station, "end", self.env.now))
+        self.log_event(Log(station, "end", self.env.now, ward))
         
     def print_info(self, station: str):
         if LOG_MODE >= 1:
@@ -187,9 +189,9 @@ class Station:
         request.patient = patient
         return request
 
-    def serve(self, patient: Patient, station_name: str, service_time: float):
+    def serve(self, patient: Patient, station_name: str, service_time: float, ward: str | None = None):
         """Serve the patient and update the queue right before the place gets free."""
-        yield from patient.receive_service(station_name, service_time)
+        yield from patient.receive_service(station_name, service_time, ward)
         self.resort_queue()
 
     def resort_queue(self):
@@ -263,7 +265,8 @@ class CasualtyWard(Station):
             self.max_queue_length = max(self.max_queue_length, len(self.resource.queue))
             yield req  # <-- ERST warten bis ein Arzt frei ist!
             self.patients_treated += 1
-            yield from self.serve(patient, "Casualty Ward", sample_service_time(*self.service_time_params))
+            service_time = sample_service_time(*self.service_time_params)
+            yield from self.serve(patient, "Casualty Ward", service_time, ward=self.name)
 
     def __str__(self):
         return f"Casualty Ward {self.name} - Doctors: {[doc.name for doc in self.doctors]}, Service Time Params: {self.service_time_params}, Queue Limit: {self.queue_limit}"

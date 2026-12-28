@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<!-- Template for the animation page. show_animation in animation.py replaces the placeholders in double braces. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{TITLE}}</title>
+<style>
+  body { margin: 16px 20px; background: white; color: #2a3f5f; font: 14px "Open Sans", Verdana, Arial, sans-serif; }
+  #controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; }
+  #controls label, fieldset { display: flex; align-items: center; gap: 8px; }
+  fieldset { border: 0; margin: 0; padding: 0; }
+  fieldset legend { float: left; padding: 0; }
+  fieldset label { gap: 4px !important; cursor: pointer; }
+  button, select { font: inherit; color: inherit; background: white; border: 1px solid #bec8d9; border-radius: 3px; padding: 6px 10px; cursor: pointer; }
+  button { width: 90px; }
+</style>
+</head>
+<body>
+<div id="controls">
+  <button id="play" type="button">▶ Play</button>
+  <fieldset id="speeds"><legend>Speed:</legend></fieldset>
+  <label>Arrival rate: <select id="rate"></select> patients per minute</label>
+</div>
+<div id="plot"></div>
+
+<script>{{PLOTLY}}</script>
+{{FIGURES}}
+<script>
+const SPEEDS = [0.5, 1, 2, 4];
+const START_RATE = "{{START_RATE}}";
+const STEP_DURATION = {{STEP_DURATION}};  // milliseconds per frame at speed 1
+
+const plot = document.getElementById("plot");
+const playButton = document.getElementById("play");
+const rateSelect = document.getElementById("rate");
+
+let speed = 1;
+let playing = false;
+let playId = 0;  // increases with every start and stop, so that old animations are ignored
+let frameNames = [];
+let currentFrame = null;
+
+function frameOptions(duration) {
+  return {
+    mode: "immediate",
+    frame: { duration: duration, redraw: false },
+    transition: { duration: duration, easing: "linear" },
+  };
+}
+
+function setPlaying(value) {
+  playing = value;
+  playId += 1;
+  playButton.textContent = playing ? "❚❚ Pause" : "▶ Play";
+}
+
+function jumpTo(name) {
+  currentFrame = name;
+  return Plotly.animate(plot, [name], frameOptions(0));
+}
+
+async function play() {
+  setPlaying(true);
+  const id = playId;
+  if (currentFrame === frameNames.at(-1)) await jumpTo(frameNames[0]);
+  if (id !== playId) return;
+  const remaining = frameNames.slice(frameNames.indexOf(currentFrame) + 1);
+  // Ends at the last frame or when something else takes over, for example the slider
+  await Plotly.animate(plot, remaining, frameOptions(STEP_DURATION / speed)).catch(() => {});
+  if (id === playId) setPlaying(false);
+}
+
+function pause() {
+  setPlaying(false);
+  Plotly.animate(plot, [null], frameOptions(0)).catch(() => {});
+}
+
+async function showRate(rate) {
+  const wasPlaying = playing;
+  const time = currentFrame && currentFrame.split(" ")[0];
+  if (playing) pause();
+
+  const figure = JSON.parse(document.getElementById("figure-" + rate).textContent);
+  // The controls above the plot replace the buttons of vidigi
+  figure.layout.updatemenus = [];
+  Object.assign(figure.layout.sliders[0], { x: 0, len: 1 });
+
+  Plotly.purge(plot);
+  await Plotly.newPlot(plot, figure.data, figure.layout);
+  await Plotly.addFrames(plot, figure.frames);
+  plot.on("plotly_animatingframe", (event) => { currentFrame = event.name; });
+  frameNames = figure.frames.map((frame) => frame.name);
+
+  // Stay at the same time of the day, or go to the end if this day is shorter
+  currentFrame = frameNames[0];
+  if (time) await jumpTo(frameNames.includes(time) ? time : frameNames.at(-1));
+  if (wasPlaying && currentFrame !== frameNames.at(-1)) play();
+}
+
+for (const value of SPEEDS) {
+  const label = document.createElement("label");
+  const input = document.createElement("input");
+  Object.assign(input, { type: "radio", name: "speed", value: value, checked: value === speed });
+  input.addEventListener("change", () => {
+    speed = value;
+    if (playing) play();
+  });
+  label.append(input, value + "×");
+  document.getElementById("speeds").append(label);
+}
+
+for (const element of document.querySelectorAll("script[id^='figure-']")) {
+  const rate = element.id.replace("figure-", "");
+  rateSelect.add(new Option(rate, rate, false, rate === START_RATE));
+}
+rateSelect.addEventListener("change", async () => {
+  rateSelect.disabled = true;  // one change at a time
+  await showRate(rateSelect.value);
+  rateSelect.disabled = false;
+});
+playButton.addEventListener("click", () => (playing ? pause() : play()));
+
+showRate(START_RATE);
+</script>
+</body>
+</html>
