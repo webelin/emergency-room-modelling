@@ -187,7 +187,6 @@ class CasualtyWard:
     name: str
     doctors: list[Doctor]
     service_time_params: tuple[float, float, float] = (1.5, 3.2, 5.0)  # (min, mode, max)
-    open_time: float = 30.0  # doctors start at 08:00 (30 min after 07:30)
     queue_limit: int | None = None  # None = unbegrenzte Warteschlange (Baseline)
     resource: simpy.Resource = field(init=False, repr=False)
     patients_treated: int = field(default=0, init=False)
@@ -221,7 +220,7 @@ class CasualtyWard:
             patient.log_event(Log("Casualty Ward", "end", self.env.now))
 
     def __str__(self):
-        return f"Casualty Ward {self.name} - Doctors: {[doc.name for doc in self.doctors]}, Service Time Params: {self.service_time_params}, Open Time: {self.open_time}, Queue Limit: {self.queue_limit}"
+        return f"Casualty Ward {self.name} - Doctors: {[doc.name for doc in self.doctors]}, Service Time Params: {self.service_time_params}, Queue Limit: {self.queue_limit}"
     
 @dataclass
 class XRayRoom:
