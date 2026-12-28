@@ -4,6 +4,8 @@ import random
 import names
 import simpy
 
+from priorities import PriorityRule
+
 
 # 0 - no additional logs
 # 1 - more details
@@ -98,6 +100,10 @@ class Patient:
             total_time -= (end - start)
 
         return total_time
+
+    def visited_treatment_room(self) -> bool:
+        """Return True if the patient has finished a treatment (casualty ward, X-ray or plaster)."""
+        return any(station != "Registration" for station, _, _ in service_intervals(self.logs))
         
     def start(self):
         self.arrival_time = self.env.now
@@ -158,9 +164,48 @@ class Doctor:
     pace: float = 1.0
     
 @dataclass
-class Registration:
+class Station:
+    """Base class of all stations: a number of places with one queue, sorted by a priority rule."""
     env: simpy.Environment
-    resource: simpy.Resource = field(init=False, repr=False)
+    priority_rule: PriorityRule = field(default_factory=PriorityRule, kw_only=True)
+    resource: simpy.PriorityResource = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.resource = simpy.PriorityResource(self.env, capacity=self.get_capacity())
+
+    def get_capacity(self) -> int:
+        """Return how many patients can be served at the same time."""
+        return 1
+
+    def queue_priority(self, patient: Patient) -> float:
+        # simpy serves the SMALLEST number first, so we turn the priority around
+        return -self.priority_rule.priority(patient)
+
+    def request_place(self, patient: Patient):
+        """Put the patient into the queue."""
+        request = self.resource.request(priority=self.queue_priority(patient))
+        request.patient = patient
+        return request
+
+    def serve(self, patient: Patient, station_name: str, service_time: float):
+        """Serve the patient and update the queue right before the place gets free."""
+        yield from patient.receive_service(station_name, service_time)
+        self.resort_queue()
+
+    def resort_queue(self):
+        """Sort the queue by the current priorities.
+
+        simpy calculates the priority only once, when the request is made. Priorities can change
+        while patients are waiting, so they have to be updated before the next patient is chosen.
+        """
+        for request in self.resource.queue:
+            request.priority = self.queue_priority(request.patient)
+            request.key = (request.priority, request.time, not request.preempt)
+        self.resource.queue.sort(key=lambda request: request.key)
+
+
+@dataclass
+class Registration(Station):
     # 1 - cw, 2 - xray, 3 - plaster
     route_map = {
         1: [1, 2, 1],
@@ -169,12 +214,8 @@ class Registration:
         4: [1]
     }
 
-    def __post_init__(self) -> None:
-        self.resource = simpy.Resource(self.env, capacity=1)
-
-
     def register_patient(self, patient: Patient):
-        with self.resource.request() as req:
+        with self.request_place(patient) as req:
             yield req  # <-- ERST warten bis der Schalter frei ist!
 
             assigned_to_cw1 = random.randint(1, 10) <= 6  # <-- 1..6 = 60% CW1, 7..10 = 40% CW2
@@ -182,7 +223,7 @@ class Registration:
             patient.assigned_ward = er.cw1 if assigned_to_cw1 else er.cw2
             patient.route = self.route_map[patient.ptype]
 
-            yield from patient.receive_service("Registration", sample_service_time(0.2, 0.5, 1))
+            yield from self.serve(patient, "Registration", sample_service_time(0.2, 0.5, 1))
             if LOG_MODE >= 1:
                 print(f"{patient.name} is assigned casualty warden {1 if assigned_to_cw1 else 2} and route {patient.route}")
     
@@ -195,20 +236,17 @@ class WaitingArea:
 # and counters for treated visits, redirected arrivals, and peak queue length.
 
 @dataclass
-class CasualtyWard:
-    env: simpy.Environment
+class CasualtyWard(Station):
     name: str
     doctors: list[Doctor]
     service_time_params: tuple[float, float, float] = (1.5, 3.2, 5.0)  # (min, mode, max)
     queue_limit: int | None = None  # None = unbegrenzte Warteschlange (Baseline)
-    resource: simpy.Resource = field(init=False, repr=False)
     patients_treated: int = field(default=0, init=False)
     redirected_count: int = field(default=0, init=False) #how many patients were redirected from CW2 to CW1
     max_queue_length: int = field(default=0, init=False)
 
-    def __post_init__(self) -> None:
-        self.resource = simpy.Resource(self.env, capacity=len(self.doctors))
-
+    def get_capacity(self) -> int:
+        return len(self.doctors)
 
     #geändert für aufgabe 2: 
     # Return True if all doctors are currently busy and the waiting queue has reached queue_limit.
@@ -221,37 +259,28 @@ class CasualtyWard:
     # Request a free doctor, record peak queue length before waiting, sample triangular service time,
     # and log exact start/end timestamps so queueing time is excluded from treatment duration.
     def treat_patient(self, patient: Patient):
-        with self.resource.request() as req:
+        with self.request_place(patient) as req:
             self.max_queue_length = max(self.max_queue_length, len(self.resource.queue))
             yield req  # <-- ERST warten bis ein Arzt frei ist!
             self.patients_treated += 1
-            yield from patient.receive_service("Casualty Ward", sample_service_time(*self.service_time_params))
+            yield from self.serve(patient, "Casualty Ward", sample_service_time(*self.service_time_params))
 
     def __str__(self):
         return f"Casualty Ward {self.name} - Doctors: {[doc.name for doc in self.doctors]}, Service Time Params: {self.service_time_params}, Queue Limit: {self.queue_limit}"
     
 @dataclass
-class XRayRoom:
-    env: simpy.Environment
-    resource: simpy.Resource = field(init=False, repr=False)
-
-    def __post_init__(self) -> None:
-        self.resource = simpy.Resource(self.env, capacity=2)
+class XRayRoom(Station):
+    def get_capacity(self) -> int:
+        return 2
 
     def xray_patient(self, patient: Patient):
-        with self.resource.request() as req:
+        with self.request_place(patient) as req:
             yield req  # <-- ERST warten bis 1 der 2 Geräte frei ist!
-            yield from patient.receive_service("XRay", sample_service_time(2, 2.8, 4.1))
+            yield from self.serve(patient, "XRay", sample_service_time(2, 2.8, 4.1))
     
 @dataclass
-class PlasterRoom:
-    env: simpy.Environment
-    resource: simpy.Resource = field(init=False, repr=False)
-
-    def __post_init__(self) -> None:
-        self.resource = simpy.Resource(self.env, capacity=1)
-
+class PlasterRoom(Station):
     def plaster_patient(self, patient: Patient):
-        with self.resource.request() as req:
+        with self.request_place(patient) as req:
             yield req  # <-- ERST warten bis das Gipszimmer frei ist!
-            yield from patient.receive_service("Plaster", sample_service_time(3, 3.8, 4.7))
+            yield from self.serve(patient, "Plaster", sample_service_time(3, 3.8, 4.7))

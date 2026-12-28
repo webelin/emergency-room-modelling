@@ -28,10 +28,13 @@ SIMULATION_START = 7 * 60 + 30  # 07:30 in minutes after midnight
 
 # --- Simulation -----------------------------------------------------------------------------
 
-def simulate_runs(n_runs, n_patients, arrival_rate, cw2_queue_limit=None, first_seed=None):
+def simulate_runs(
+    n_runs, n_patients, arrival_rate, cw2_queue_limit=None, first_seed=None, priority_rule=None
+):
     """Yield (logs, stats) for n_runs independent runs.
 
     With first_seed, run i uses the seed first_seed + i. Without it, the runs are not reproducible.
+    Without priority_rule, patients are served first come, first served.
     """
     for i in range(n_runs):
         if first_seed is None:
@@ -45,6 +48,7 @@ def simulate_runs(n_runs, n_patients, arrival_rate, cw2_queue_limit=None, first_
             cw2_queue_limit=cw2_queue_limit,
             seed=seed,
             return_stats=True,
+            priority_rule=priority_rule,
         )
 
 

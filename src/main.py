@@ -12,6 +12,7 @@ from entities import (
     WaitingArea,
     XRayRoom,
 )
+from priorities import PriorityRule
 
 
 def patient_generator(
@@ -42,6 +43,7 @@ def create_ward(
     env: simpy.Environment,
     name: str,
     service_time_params: tuple[float, float, float],
+    priority_rule: PriorityRule,
     queue_limit: int | None = None,
 ) -> CasualtyWard:
     """Create a casualty ward with two doctors."""
@@ -51,18 +53,29 @@ def create_ward(
         doctors=[Doctor(env, f"{name}-Doc-{i}") for i in (1, 2)],
         service_time_params=service_time_params,
         queue_limit=queue_limit,
+        priority_rule=priority_rule,
     )
 
 
-def create_emergency_room(env: simpy.Environment, cw2_queue_limit: int | None = None) -> EmergencyRoom:
-    """Create all stations. Only CW2 receives the optional queue limit for Task 2."""
+def create_emergency_room(
+    env: simpy.Environment,
+    cw2_queue_limit: int | None = None,
+    priority_rule: PriorityRule | None = None,
+) -> EmergencyRoom:
+    """Create all stations.
+
+    Only CW2 receives the optional queue limit for Task 2. The optional priority rule for Task 3
+    applies to all treatment rooms, registration is always first come, first served.
+    """
+    if priority_rule is None:
+        priority_rule = PriorityRule()
     return EmergencyRoom(
         registration=Registration(env),
         waiting_area=WaitingArea(env),
-        cw1=create_ward(env, "CW1", (1.5, 3.2, 5.0)),
-        cw2=create_ward(env, "CW2", (2.8, 4.1, 6.3), queue_limit=cw2_queue_limit),
-        xray_room=XRayRoom(env),
-        plaster_room=PlasterRoom(env),
+        cw1=create_ward(env, "CW1", (1.5, 3.2, 5.0), priority_rule),
+        cw2=create_ward(env, "CW2", (2.8, 4.1, 6.3), priority_rule, queue_limit=cw2_queue_limit),
+        xray_room=XRayRoom(env, priority_rule=priority_rule),
+        plaster_room=PlasterRoom(env, priority_rule=priority_rule),
     )
 
 
@@ -73,12 +86,13 @@ def run_simulation(
     cw2_queue_limit: int | None = None,
     seed: int | None = None,
     return_stats: bool = False,
+    priority_rule: PriorityRule | None = None,
 ):
     if seed is not None:
         random.seed(seed)
         numpy.random.seed(seed)
     env = simpy.Environment()
-    er = create_emergency_room(env, cw2_queue_limit)
+    er = create_emergency_room(env, cw2_queue_limit, priority_rule)
 
     # Start the arrival process and run until all generated patients have left the system.
     logs = []
