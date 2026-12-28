@@ -17,7 +17,7 @@ import numpy as np
 
 from analysis import total_times
 from main import run_simulation
-from priorities import PriorityRule
+from priorities import PriorityRule, expected_remaining_service_time
 
 if TYPE_CHECKING:
     from entities import Patient
@@ -36,20 +36,14 @@ FEATURES = [
 HIDDEN_UNITS = 8
 N_WEIGHTS = (len(FEATURES) + 1) * HIDDEN_UNITS + HIDDEN_UNITS
 
-CASUALTY_WARD, XRAY, PLASTER = 1, 2, 3  # stops of a route, see Registration.route_map
-XRAY_TIME = (2 + 2.8 + 4.1) / 3  # mean service times of the triangular distributions
-PLASTER_TIME = (3 + 3.8 + 4.7) / 3
-
 
 def patient_features(patient: Patient) -> list[float]:
     """Describe a waiting patient and the queues, scaled to values of roughly 0 to 1."""
     er = patient.emergency_room
-    ward_time = sum(patient.assigned_ward.service_time_params) / 3
-    service_times = {CASUALTY_WARD: ward_time, XRAY: XRAY_TIME, PLASTER: PLASTER_TIME}
     return [
         (patient.env.now - patient.arrival_time) / 30,
         patient.get_waiting_time() / 30,
-        sum(service_times[stop] for stop in patient.route) / 15,
+        expected_remaining_service_time(patient) / 15,
         len(patient.route) / 5,
         float(patient.visited_treatment_room()),
         *(len(station.resource.queue) / 10 for station in (er.cw1, er.cw2, er.xray_room, er.plaster_room)),

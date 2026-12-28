@@ -9,6 +9,20 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from entities import Patient
 
+# Stops of a route, see Registration.route_map in entities.py
+CASUALTY_WARD, XRAY, PLASTER = 1, 2, 3
+
+# Mean service times. The mean of a triangular distribution is (min + mode + max) / 3
+XRAY_TIME = (2 + 2.8 + 4.1) / 3
+PLASTER_TIME = (3 + 3.8 + 4.7) / 3
+
+
+def expected_remaining_service_time(patient: Patient) -> float:
+    """Return the mean service time of all stops the patient still has to visit, without waiting."""
+    ward_time = sum(patient.assigned_ward.service_time_params) / 3
+    service_times = {CASUALTY_WARD: ward_time, XRAY: XRAY_TIME, PLASTER: PLASTER_TIME}
+    return sum(service_times[stop] for stop in patient.route)
+
 
 class PriorityRule:
     """Base rule: every patient has the same priority, so it is first come, first served."""
@@ -40,3 +54,15 @@ class LongestWaitFirst(PriorityRule):
 
     def priority(self, patient: Patient) -> float:
         return patient.get_waiting_time()
+
+
+class LongestExpectedTotalFirst(PriorityRule):
+    """Prefer the patient with the longest expected overall treatment time.
+
+    This is the time since the arrival plus the expected remaining service time. The idea comes
+    from the learned rule in rl_experiment.ipynb.
+    """
+
+    def priority(self, patient: Patient) -> float:
+        time_since_arrival = patient.env.now - patient.arrival_time
+        return time_since_arrival + expected_remaining_service_time(patient)
