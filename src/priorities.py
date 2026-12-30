@@ -59,8 +59,8 @@ class LongestWaitFirst(PriorityRule):
 class LongestExpectedTotalFirst(PriorityRule):
     """Prefer the patient with the longest expected overall treatment time.
 
-    This is the time since the arrival plus the expected remaining service time. The idea comes
-    from the learned rule in rl_experiment.ipynb.
+    This is the time since the arrival plus the expected remaining service time. The rule was
+    written as a benchmark for the learned rule in rl_experiment.ipynb, which performs about the same.
     """
 
     def priority(self, patient: Patient) -> float:
